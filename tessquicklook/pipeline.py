@@ -404,8 +404,8 @@ def quicklooktessffi(
                 neighbours = clean_tic_neighbours(neighbours, ticid)
                 prf, _, _, nsamp = get_tess_prf(
                     cam, ccd,
-                    rowcenter=raw["ext1header"].get("2CRV4P", 0) + raw["timage"].shape[0] / 2.0,
-                    colcenter=raw["ext1header"].get("1CRV4P", 0) + raw["timage"].shape[1] / 2.0,
+                    rowcenter=raw["prf_rowcenter"],
+                    colcenter=raw["prf_colcenter"],
                     sector=sec,
                 )
                 star_model, total_model = build_scene_models(
