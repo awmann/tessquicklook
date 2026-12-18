@@ -30,6 +30,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
 
+from .catalog import ccd_position
 from .scattered import ffi_flags
 from .idlcompat import contiguous_region, logspace_idl, point_to_point_scatter
 from .prf import fit_tess_prf, get_tess_prf, resample_tess_prf
@@ -63,6 +64,29 @@ def _background_mask_index(smallmasks=True, medsmallmask=True):
     if smallmasks:
         return 7 if medsmallmask else 8
     return 3 if medsmallmask else 5
+
+
+def prf_ccd_center(ext1header, shape, ra, dec, sector, camera, ccd):
+    """CCD (row, column) at which to evaluate the PRF for a cutout.
+
+    Uses the cutout's physical-pixel keywords when present (the IDL behavior).
+    Some TESScut/astrocut versions omit them; the position then comes from
+    tess-point.  Raises rather than defaulting to the CCD corner, which would
+    silently select the wrong PRF.  Returns ``(rowcenter, colcenter, source)``.
+    """
+    ny, nx = shape
+    if "1CRV4P" in ext1header and "2CRV4P" in ext1header:
+        return (float(ext1header["2CRV4P"]) + ny / 2.0,
+                float(ext1header["1CRV4P"]) + nx / 2.0, "header")
+    pos = ccd_position(ra, dec, sector, camera, ccd)
+    if pos is None:
+        raise ValueError(
+            f"cannot locate the cutout on the CCD for the PRF: header lacks "
+            f"1CRV4P/2CRV4P and tess-point does not place ({ra}, {dec}) on "
+            f"sector {sector} camera {camera} CCD {ccd}"
+        )
+    col, row = pos
+    return row, col, "tess-point"
 
 
 def extract_photometry(
@@ -159,11 +183,14 @@ def extract_photometry(
         xm, ym = xoff, yoff
 
     # --- fit the PRF to the reference image -------------------------------
+    prf_row, prf_col, prf_center_source = prf_ccd_center(
+        ext1header, (ny, nx), ra, dec, sector, camera, ccd
+    )
     prf, _, _, nsamp = get_tess_prf(
         camera,
         ccd,
-        rowcenter=ext1header.get("2CRV4P", 0) + ny / 2.0,
-        colcenter=ext1header.get("1CRV4P", 0) + nx / 2.0,
+        rowcenter=prf_row,
+        colcenter=prf_col,
         sector=sector,
     )
 
@@ -350,6 +377,9 @@ def extract_photometry(
         "xm": xm,
         "ym": ym,
         "prf_fit": pfit,
+        "prf_rowcenter": prf_row,
+        "prf_colcenter": prf_col,
+        "prf_center_source": prf_center_source,
         "header": header,
         "ext1header": ext1header,
         "apheader": apheader,

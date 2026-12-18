@@ -20,6 +20,7 @@ __all__ = [
     "query_tic_cone",
     "clean_tic_neighbours",
     "observed_sectors",
+    "ccd_position",
     "tess_point_known_sectors",
     "get_tesscut",
     "cutout_cache_dir",
@@ -278,3 +279,51 @@ def get_tesscut(ra, dec, xsize=15, ysize=15, sectors=None, product="SPOC", cache
             warnings.warn(f"TESScut failed for sector {sec}: {exc}")
 
     return sorted(outdir.rglob("*.fits"))
+
+
+def ccd_position(ra, dec, sector, camera=None, ccd=None):
+    """CCD (column, row) of a sky position in one sector, from tess-point.
+
+    Used to pick the PRF grid point when a cutout's header does not carry the
+    physical-pixel keywords (``1CRV4P``/``2CRV4P``), as with astrocut 1.4.0
+    cutouts.  Returns ``None`` if tess-point does not place the position on the
+    requested camera/CCD in that sector (or cannot be run).
+    """
+    sector = int(sector)
+    try:
+        from tess_stars2px import tess_stars2px_function_entry as _entry
+
+        if sector in SPECIAL_SECTOR_POINTINGS:
+            import tempfile
+
+            from tess_stars2px import TESS_Spacecraft_Pointing_Data
+
+            p = SPECIAL_SECTOR_POINTINGS[sector]
+            with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+                # sentinel row: see _special_sector_hits
+                fh.write(f"{sector} {p[0]} {p[1]} {p[2]}\n999999 0.0 0.0 0.0\n")
+                path = fh.name
+            try:
+                sc = TESS_Spacecraft_Pointing_Data(sectorOverrideFile=path)
+                out = _entry(0, float(ra), float(dec), scInfo=sc)
+            finally:
+                os.unlink(path)
+        else:
+            out = _entry(0, float(ra), float(dec))
+    except Exception:  # noqa: BLE001
+        return None
+
+    secs = np.atleast_1d(np.asarray(out[3])).astype(int)
+    cams = np.atleast_1d(np.asarray(out[4])).astype(int)
+    ccds = np.atleast_1d(np.asarray(out[5])).astype(int)
+    cols = np.atleast_1d(np.asarray(out[6], dtype=float))
+    rows = np.atleast_1d(np.asarray(out[7], dtype=float))
+    keep = secs == sector
+    if camera:
+        keep &= cams == int(camera)
+    if ccd:
+        keep &= ccds == int(ccd)
+    if not keep.any():
+        return None
+    i = int(np.flatnonzero(keep)[0])
+    return float(cols[i]), float(rows[i])
